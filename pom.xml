@@ -10,10 +10,10 @@
 
   <name>OpenEdge plugin for SonarQube</name>
   <description>CABL (Code Analyzer for ABL)</description>
-  <url>https://github.com/Riverside-Software/sonar-openedge</url>
+  <url>https://github.com/progress/sonar-openedge</url>
   <organization>
-    <name>Riverside Software</name>
-    <url>http://riverside-software.fr</url>
+    <name>Progress Software Corporation</name>
+    <url>https://www.progress.com</url>
   </organization>
   <licenses>
     <license>
@@ -23,14 +23,14 @@
   </licenses>
   <issueManagement>
     <system>GitHub</system>
-    <url>https://github.com/Riverside-Software/sonar-openedge/issues</url>
+    <url>https://github.com/progress/sonar-openedge/issues</url>
   </issueManagement>
   <ciManagement>
     <system>Jenkins</system>
     <url>https://ci.rssw.eu</url>
   </ciManagement>
   <scm>
-    <url>https://github.com/Riverside-Software/sonar-openedge</url>
+    <url>https://github.com/progress/sonar-openedge</url>
   </scm>
 
   <developers>

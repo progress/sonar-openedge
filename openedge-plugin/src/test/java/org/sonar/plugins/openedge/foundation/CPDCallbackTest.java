@@ -1,7 +1,6 @@
 /*
  * OpenEdge plugin for SonarQube
- * Copyright (c) 2015-2026 Riverside Software
- * contact AT riverside DASH software DOT fr
+ * Copyright (c) 2015-2026 Progress Software Corporation
  * 
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public

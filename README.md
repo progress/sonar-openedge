@@ -9,15 +9,15 @@ CABL enables analysis of OpenEdge procedural and object-oriented code on the [So
  * XREF information
  * Vulnerabilities and security hotspots
 
-<img src="https://github.com/Riverside-Software/sonar-openedge/wiki/img/main-page-01.png" align="center" vspace="5">
+<img src="https://github.com/progress/sonar-openedge/wiki/img/main-page-01.png" align="center" vspace="5">
 
 ## Documentation
 
-Documentation is available [here](https://github.com/Riverside-Software/sonar-openedge/wiki)
+Documentation is available [here](https://github.com/progress/sonar-openedge/wiki)
 
 ## How do I get started?
 
-While having a build process based on [PCT](https://github.com/Riverside-Software/pct) is recommended (as some metrics and rules can only be executed with the build output of PCT), you can still try the OpenEdge plugin for SonarQube directly on your codebase. Just follow the [instructions](https://github.com/Riverside-Software/sonar-openedge/wiki/Getting-started).
+While having a build process based on [PCT](https://github.com/progress/pct) is recommended (as some metrics and rules can only be executed with the build output of PCT), you can still try the OpenEdge plugin for SonarQube directly on your codebase. Just follow the [instructions](https://github.com/progress/sonar-openedge/wiki/Getting-started).
 
 PCT is open-source and free, but if you want to rely on our consulting services, please contact us at contact@riverside-software.fr
 
