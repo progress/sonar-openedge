@@ -18,6 +18,9 @@ package org.prorefactor.treeparser.symbols;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
+
+import javax.annotation.Nonnull;
 
 import org.prorefactor.core.ABLNodeType;
 import org.prorefactor.core.schema.IField;
@@ -38,8 +41,9 @@ public class TableBuffer extends Symbol {
    * 
    * @param name Empty string for an unnamed or default buffer
    */
-  public TableBuffer(String name, TreeParserSymbolScope scope, ITable table) {
+  public TableBuffer(String name, TreeParserSymbolScope scope, @Nonnull ITable table) {
     super(name, scope);
+    Objects.nonNull(table);
     this.table = table;
     this.isDefault = name.isEmpty();
   }
