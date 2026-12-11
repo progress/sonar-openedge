@@ -41,8 +41,10 @@ public class TableBuffer extends Symbol {
    * 
    * @param name Empty string for an unnamed or default buffer
    */
-  public TableBuffer(String name, TreeParserSymbolScope scope, @Nonnull ITable table) {
+  public TableBuffer(@Nonnull String name, @Nonnull TreeParserSymbolScope scope, @Nonnull ITable table) {
     super(name, scope);
+    Objects.nonNull(name);
+    Objects.nonNull(scope);
     Objects.nonNull(table);
     this.table = table;
     this.isDefault = name.isEmpty();
@@ -67,8 +69,6 @@ public class TableBuffer extends Symbol {
    */
   @Override
   public String fullName() {
-    if (table == null)
-      return "<notable>";
     if (table.getTableType() != TableType.DB_TABLE)
       return getName();
 
@@ -129,13 +129,11 @@ public class TableBuffer extends Symbol {
    */
   @Override
   public String getName() {
-    if (super.getName().isEmpty() && table != null) {
-      return table.getName();
-    }
-
-    return super.getName();
+    var bufName = super.getName();
+    return bufName.isBlank() ? table.getName() : bufName;
   }
 
+  @Nonnull
   public ITable getTable() {
     return table;
   }
@@ -165,8 +163,7 @@ public class TableBuffer extends Symbol {
 
   @Override
   public int hashCode() {
-    var str = (table == null ? "<notable>" : table.getName().toLowerCase()) + "##" + getName().toLowerCase();
-    return str.hashCode();
+    return (table.getName().toLowerCase() + "##" + getName().toLowerCase()).hashCode();
   }
 
   @Override

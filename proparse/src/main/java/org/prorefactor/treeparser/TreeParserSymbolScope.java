@@ -27,6 +27,7 @@ import java.util.Set;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.prorefactor.core.ABLNodeType;
 import org.prorefactor.core.schema.ITable;
+import org.prorefactor.core.schema.Table;
 import org.prorefactor.core.schema.TableType;
 import org.prorefactor.proparse.antlr4.Proparse;
 import org.prorefactor.treeparser.symbols.Dataset;
@@ -203,9 +204,11 @@ public class TreeParserSymbolScope {
    * @param name Input "" for a default or unnamed buffer, otherwise the "named buffer" name.
    */
   public TableBuffer defineBuffer(String name, ITable table) {
+    if (table == null)
+      table = new Table(name, TableType.TEMP_TABLE);
     TableBuffer buffer = new TableBuffer(name, this, table);
-    if (table != null)
-      addTableBuffer(name, table, buffer);
+    addTableBuffer(name, table, buffer);
+
     return buffer;
   }
 
