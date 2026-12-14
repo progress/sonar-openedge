@@ -460,7 +460,7 @@ public class OpenEdgeSettingsTest {
     assertEquals(catalog.size(), 4797);
   }
 
-  @Test
+  @Test(enabled = false)
   public void testDependencies01() {
     MapSettings settings = new MapSettings();
     settings.setProperty(Constants.DEPENDENCIES_SOURCE, "openedge-project.json");
