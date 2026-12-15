@@ -188,7 +188,8 @@ public class TreeParserComputeReferences extends AbstractBlockProparseListener {
       if (refNode.getSymbol() instanceof FieldBuffer) {
         FieldBuffer fb = (FieldBuffer) refNode.getSymbol();
         if (fb.getBuffer() != null) {
-          fb.getBuffer().noteReference(refNode, qual);
+          // Screen value is not tracked at the buffer level
+          fb.getBuffer().noteReference(refNode, qual.getValueQualifier());
         }
       }
     } else if (support.isClass()) {

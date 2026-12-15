@@ -38,6 +38,22 @@ public interface ISymbol {
 
   int getNumReferenced();
 
+  /**
+   * Number of times the screen value of this symbol (in a frame or browse) is read, for example with
+   * <code>INPUT FRAME f x</code> or <code>x:SCREEN-VALUE</code>
+   */
+  default int getNumScreenValueReads() {
+    return 0;
+  }
+
+  /**
+   * Number of times the screen value of this symbol (in a frame or browse) is changed, or can be changed by the
+   * user, for example with <code>DISPLAY x</code>, <code>PROMPT-FOR x</code> or <code>x:SCREEN-VALUE = ...</code>
+   */
+  default int getNumScreenValueWrites() {
+    return 0;
+  }
+
   void setDefinitionNode(JPNode node);
 
   /**

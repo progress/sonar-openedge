@@ -21,7 +21,9 @@ import java.util.LinkedList;
 
 import javax.inject.Inject;
 
+import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTree;
+import org.antlr.v4.runtime.tree.ParseTreeProperty;
 import org.prorefactor.core.ABLNodeType;
 import org.prorefactor.core.IConstants;
 import org.prorefactor.core.JPNode;
@@ -81,6 +83,10 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
   private TableBuffer currDefTableLike = null;
 
   private boolean formItem2 = false;
+
+  // Fields used as a widget in an attribute access (as in 'x:SCREEN-VALUE'). Context qualifier to be used if the
+  // field resolves to a variable or field which can be displayed in a frame, instead of a handle or an object
+  private ParseTreeProperty<ContextQualifier> widgetAttributes = new ParseTreeProperty<>();
 
   // This tree parser's stack. I think it is best to keep the stack
   // in the tree parser grammar for visibility sake, rather than hide
@@ -483,6 +489,100 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
     setContextQualifier(ctx.expressionTerm(), ContextQualifier.REF);
     setContextQualifier(ctx.attributeName().nonPunctuating(), qual);
     setStaticQualifier(ctx.expressionTerm());
+
+    // If the left part is a field, it may be the widget associated to a variable or field (and not a handle)
+    FieldContext fld = getSimpleField(ctx.expressionTerm());
+    if (fld != null) {
+      widgetAttributes.put(fld, getWidgetAttributeQualifier(ctx.attributeName().nonPunctuating(), qual));
+    }
+  }
+
+  /**
+   * Context qualifier of the widget (i.e. the field in the frame) when an attribute is accessed (as in 'x:attr').
+   * SCREEN-VALUE and INPUT-VALUE read or write the screen value, other attributes don't touch the value.
+   */
+  private static ContextQualifier getWidgetAttributeQualifier(NonPunctuatingContext attrName, ContextQualifier qual) {
+    boolean isScreenValue = (attrName.getStart().getType() == ABLNodeType.SCREENVALUE.getType())
+        || "input-value".equalsIgnoreCase(attrName.getText());
+    if (!isScreenValue)
+      return ContextQualifier.SYMBOL;
+    boolean read = (qual == null) || ContextQualifier.isRead(qual);
+    boolean write = ContextQualifier.isWrite(qual);
+    if (read && write)
+      return ContextQualifier.SCREEN_VALUE_REFUP;
+    else if (write)
+      return ContextQualifier.SCREEN_VALUE_WRITE;
+    else
+      return ContextQualifier.SCREEN_VALUE_READ;
+  }
+
+  /**
+   * Return the field context if the expression term is only a field reference (or an array element of a field),
+   * otherwise null
+   */
+  private static FieldContext getSimpleField(ExpressionTermContext ctx) {
+    ExpressionTermContext term = ctx;
+    if (term instanceof ExprTermArrayContext arr)
+      term = arr.expressionTerm();
+    if ((term instanceof ExprTermOtherContext other) && (other.expressionTerm2() instanceof Exprt2FieldContext fld))
+      return fld.field();
+    return null;
+  }
+
+  /**
+   * Return the field context if the expression is only a field reference (or an array element of a field), otherwise
+   * null
+   */
+  private static FieldContext getSimpleField(ExpressionContext ctx) {
+    if (ctx instanceof ExpressionExprtContext exprt)
+      return getSimpleField(exprt.expressionTerm());
+    return null;
+  }
+
+  /**
+   * Can the symbol be displayed as a widget in a frame or browse ? Handles and objects can't, and attributes (as in
+   * 'h:attr') are then attributes of the handle or object.
+   */
+  private static boolean isFrameFieldSymbol(Symbol symbol) {
+    DataType dataType;
+    if ((symbol instanceof Variable v) && (v.getType() != Variable.Type.PROPERTY))
+      dataType = v.getDataType();
+    else if (symbol instanceof FieldBuffer fb)
+      dataType = fb.getDataType();
+    else
+      return false;
+    if ((dataType == null) || (dataType.getClassName() != null) || (dataType.getPrimitive() == null))
+      return false;
+    switch (dataType.getPrimitive()) {
+      case CHARACTER:
+      case LONGCHAR:
+      case DATE:
+      case DATETIME:
+      case DATETIME_TZ:
+      case DECIMAL:
+      case INTEGER:
+      case INT64:
+      case LOGICAL:
+      case RECID:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Is this node part of a DISPLAY statement ?
+   */
+  private static boolean isInDisplayStatement(ParserRuleContext ctx) {
+    ParserRuleContext parent = ctx.getParent();
+    while (parent != null) {
+      if (parent instanceof DisplayStatementContext)
+        return true;
+      if ((parent instanceof StatementContext) || (parent instanceof BlockOrStatementContext))
+        return false;
+      parent = parent.getParent();
+    }
+    return false;
   }
 
   @Override
@@ -518,10 +618,9 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
 
   @Override
   public void enterExprt2FieldEntered(Exprt2FieldEnteredContext ctx) {
-    ContextQualifier qual = contextQualifiers.removeFrom(ctx);
-    if ((qual == null) || (qual == ContextQualifier.SYMBOL))
-      qual = ContextQualifier.REF;
-    setContextQualifier(ctx.fieldExpr().field(), qual);
+    contextQualifiers.removeFrom(ctx);
+    // 'x ENTERED' checks the screen value of the field, not the value itself
+    setContextQualifier(ctx.fieldExpr().field(), ContextQualifier.SCREEN_VALUE_READ);
   }
 
   @Override
@@ -1433,8 +1532,24 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
   @Override
   public void enterDisplayItem(DisplayItemContext ctx) {
     if (ctx.expression() != null) {
-      setContextQualifier(ctx.expression(), contextQualifiers.removeFrom(ctx));
+      ContextQualifier qual = contextQualifiers.removeFrom(ctx);
+      // 'DISPLAY x' also writes the screen value of x, unless displayed at the position of another field ('@ y')
+      if ((qual == ContextQualifier.REF) && (getSimpleField(ctx.expression()) != null) && !hasLexAt(ctx)
+          && isInDisplayStatement(ctx)) {
+        qual = ContextQualifier.REF_SCREEN_VALUE_WRITE;
+      }
+      setContextQualifier(ctx.expression(), qual);
     }
+  }
+
+  private static boolean hasLexAt(DisplayItemContext ctx) {
+    for (FormatPhraseContext phrase : ctx.formatPhrase()) {
+      for (FormatOptionContext opt : phrase.formatOption()) {
+        if (opt.LEXAT() != null)
+          return true;
+      }
+    }
+    return false;
   }
 
   @Override
@@ -1485,8 +1600,9 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
     formItem2 = true;
     frameEnablingStatement(ctx);
 
+    // Screen value can be changed by the user once the field is enabled
     for (FormItemContext form : ctx.formItem()) {
-      setContextQualifier(form, ContextQualifier.SYMBOL);
+      setContextQualifier(form, ContextQualifier.SCREEN_VALUE_WRITE);
     }
     if ((ctx.allExceptFields() != null) && (ctx.allExceptFields().exceptFields() != null)) {
       for (FieldExprContext fld : ctx.allExceptFields().exceptFields().fieldExpr()) {
@@ -1568,7 +1684,8 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
     if (ctx.fieldExpr() != null) {
       setContextQualifier(ctx.fieldExpr(), qual);
     } else if (ctx.recordAsFormItem() != null) {
-      setContextQualifier(ctx.recordAsFormItem(), qual);
+      // Screen value is only tracked on fields, not on records
+      setContextQualifier(ctx.recordAsFormItem(), qual == null ? null : qual.getValueQualifier());
     }
   }
 
@@ -1583,10 +1700,16 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
   public void enterFormItemsOrRecord(FormItemsOrRecordContext ctx) {
     ContextQualifier qual = contextQualifiers.removeFrom(ctx);
     for (int kk = 0; kk < ctx.getChildCount(); kk++) {
-      if (formItem2 && (ctx.getChild(kk) instanceof RecordAsFormItemContext) && (qual == ContextQualifier.SYMBOL))
-        setContextQualifier(ctx.getChild(kk), ContextQualifier.BUFFERSYMBOL);
-      else
+      if (ctx.getChild(kk) instanceof RecordAsFormItemContext) {
+        // Screen value is only tracked on fields, not on records
+        ContextQualifier recQual = qual == null ? null : qual.getValueQualifier();
+        if (formItem2 && (recQual == ContextQualifier.SYMBOL))
+          setContextQualifier(ctx.getChild(kk), ContextQualifier.BUFFERSYMBOL);
+        else
+          setContextQualifier(ctx.getChild(kk), recQual);
+      } else {
         setContextQualifier(ctx.getChild(kk), qual);
+      }
     }
   }
 
@@ -1625,7 +1748,9 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
   @Override
   public void enterFormatOption(FormatOptionContext ctx) {
     if (ctx.LEXAT() != null) {
-      setContextQualifier(ctx.fieldExpr(), ContextQualifier.SYMBOL);
+      // 'DISPLAY expr @ x' writes the screen value of x
+      setContextQualifier(ctx.fieldExpr(),
+          isInDisplayStatement(ctx) ? ContextQualifier.SCREEN_VALUE_WRITE : ContextQualifier.SYMBOL);
       frameStack.lexAt(support.getNode(ctx.fieldExpr().field()));
     } else if (ctx.LIKE() != null) {
       setContextQualifier(ctx.fieldExpr(), ContextQualifier.SYMBOL);
@@ -1723,7 +1848,7 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
     formItem2 = true;
     frameEnablingStatement(ctx);
 
-    setContextQualifier(ctx.formItemsOrRecord(), ContextQualifier.SYMBOL);
+    setContextQualifier(ctx.formItemsOrRecord(), ContextQualifier.SCREEN_VALUE_WRITE);
     if (ctx.exceptFields() != null) {
       for (FieldExprContext fld : ctx.exceptFields().fieldExpr()) {
         setContextQualifier(fld, ContextQualifier.SYMBOL);
@@ -1776,6 +1901,12 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
     ContextQualifier qual = contextQualifiers.get(ctx);
     if (qual == null)
       qual = ContextQualifier.REF;
+    // 'INPUT [FRAME f] x' reads the screen value of x, not the value itself
+    // Attributes (as in 'INPUT x:SCREEN-VALUE') are managed once the symbol is resolved
+    if ((ctx.INPUT() != null) && (qual == ContextQualifier.REF) && (widgetAttributes.get(ctx) == null)) {
+      qual = ContextQualifier.SCREEN_VALUE_READ;
+      setContextQualifier(ctx, qual);
+    }
     field(ctx, (FieldRefNode) support.getNode(ctx), null, ctx.id.getText(), qual, tnr);
   }
 
@@ -1893,7 +2024,7 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
     formItem2 = true;
     frameInitializingStatement(ctx);
 
-    setContextQualifier(ctx.formItemsOrRecord(), ContextQualifier.REFUP);
+    setContextQualifier(ctx.formItemsOrRecord(), ContextQualifier.REFUP_SCREEN_VALUE);
     if (ctx.exceptFields() != null) {
       for (FieldExprContext fld : ctx.exceptFields().fieldExpr()) {
         setContextQualifier(fld, ContextQualifier.SYMBOL);
@@ -2037,7 +2168,7 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
   public void enterUpdateStatement(UpdateStatementContext ctx) {
     formItem2 = true;
     frameEnablingStatement(ctx);
-    setContextQualifier(ctx.formItemsOrRecord(), ContextQualifier.REFUP);
+    setContextQualifier(ctx.formItemsOrRecord(), ContextQualifier.REFUP_SCREEN_VALUE);
     if (ctx.exceptFields() != null) {
       for (FieldExprContext fld : ctx.exceptFields().fieldExpr()) {
         setContextQualifier(fld, ContextQualifier.SYMBOL);
@@ -2578,9 +2709,16 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
       // the referenced FRAME or BROWSE, or what is found in the frames most
       // recently referenced list.
       result = frameStack.inputFieldLookup(refNode, currentScope);
+      // Implicit INPUT, so this is the screen value which is read
+      if (cq == ContextQualifier.REF) {
+        cq = ContextQualifier.SCREEN_VALUE_READ;
+        refNode.setContextQualifier(cq);
+        setContextQualifier(ctx, cq);
+      }
     } else if (resolution == TableNameResolution.ANY) {
       // Lookup the field, with special handling for FIELDS/USING/EXCEPT phrases
-      boolean getBufferScope = (cq != ContextQualifier.SYMBOL);
+      // Screen value qualifiers use the same lookup rules as before screen value tracking
+      boolean getBufferScope = (cq == null) || (cq.getValueQualifier() != ContextQualifier.SYMBOL);
       result = currentBlock.lookupField(name, getBufferScope);
     } else {
       // If we are in a FIELDS phrase, then we know which table the field is from.
@@ -2615,6 +2753,12 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
     }
 
     refNode.setSymbol((Symbol) result.getSymbol());
+    // Attribute of a field in a frame (as in 'x:SCREEN-VALUE'), and not of a handle or object
+    ContextQualifier widgetQualifier = widgetAttributes.get(ctx);
+    if ((widgetQualifier != null) && isFrameFieldSymbol((Symbol) result.getSymbol())) {
+      refNode.setContextQualifier(widgetQualifier);
+      setContextQualifier(ctx, widgetQualifier);
+    }
     if (result.getSymbol() instanceof FieldBuffer fb) {
       if ((fb.getField() == null) || (fb.getField().getTable() == null))
         refNode.setStoreType(IConstants.ST_TTABLE);
