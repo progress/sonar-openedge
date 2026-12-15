@@ -2341,6 +2341,28 @@ public class TreeParser03Test extends AbstractProparseTest {
   }
 
   @Test
+  public void testPromptForVariableInFrame() {
+    var code = """
+        define variable hold-binloc as character format "x(13)" no-undo.
+        form hold-binloc label "Bin Loc" with frame f-item.
+        display "A-01-02" @ hold-binloc with frame f-item.
+        prompt-for hold-binloc with frame f-item.
+        if input frame f-item hold-binloc > "" then
+            message "Bin entered".
+        """;
+    ParseUnit unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var variable = unit.getRootScope().getVariable("hold-binloc");
+    assertNotNull(variable);
+    assertEquals(variable.getNumReads(), 1);
+    assertEquals(variable.getNumWrites(), 1);
+    assertEquals(variable.getNumReferenced(), 2);
+    assertTrue(variable.isReferencedInFrame());
+  }
+
+  @Test
   public void testGenerics01() {
     ParseUnit unit = getParseUnit("def var xx as Progress.Collections.IMap<Employee, Manager>.", session);
     unit.treeParser01();
