@@ -96,7 +96,16 @@ public enum ContextQualifier {
    * Reference and update the symbol's value through the screen value. Used in UPDATE statement, which displays the
    * value, lets the user change the screen value, then assigns the screen value to the symbol.
    */
-  REFUP_SCREEN_VALUE(true, true, true, true);
+  REFUP_SCREEN_VALUE(true, true, true, true),
+  /**
+   * Update the symbol's value through the screen value. Used in SET statement, which lets the user change the screen
+   * value, then assigns the screen value to the symbol.
+   */
+  UPDATING_SCREEN_VALUE(false, true, true, true),
+  /**
+   * Update the symbol's value from the screen value. Used in ASSIGN statement without '=' ('ASSIGN x').
+   */
+  UPDATING_SCREEN_VALUE_READ(false, true, true, false);
 
   private final boolean read;
   private final boolean write;
@@ -128,6 +137,9 @@ public enum ContextQualifier {
         return SYMBOL;
       case REFUP_SCREEN_VALUE:
         return REFUP;
+      case UPDATING_SCREEN_VALUE:
+      case UPDATING_SCREEN_VALUE_READ:
+        return UPDATING;
       default:
         return this;
     }
