@@ -65,6 +65,7 @@ import org.prorefactor.proparse.antlr4.ProparseListener;
 import org.prorefactor.proparse.support.IProparseEnvironment;
 import org.prorefactor.proparse.support.IntegerIndex;
 import org.prorefactor.proparse.support.ParserSupport;
+import org.prorefactor.treeparser.symbols.ValueReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
@@ -106,6 +107,7 @@ public class ParseUnit {
   private ITypeInfo typeInfo = null;
   private List<Integer> trxBlocks;
   private ParserSupport support;
+  private List<ValueReference> unresolvedScreenReferences = List.of();
 
   // ANTLR4 debug and profiler switches
   private boolean profiler;
@@ -453,12 +455,18 @@ public class ParseUnit {
     walker.walk(tp02, tree);
     TreeParserComputeReferences tp03 = new TreeParserComputeReferences(tp02);
     walker.walk(tp03, tree);
+    unresolvedScreenReferences = tp03.getUnresolvedScreenReferences();
     treeParseTime = System.nanoTime() - startTimeNs;
 
     startTimeNs = System.nanoTime();
     finalizeXrefInfo();
     xrefAttachTime = System.nanoTime() - startTimeNs;
     xref = null; // No need to keep the entire XREF in memory
+  }
+
+  /** Screen accesses through expressions whose target cannot be attributed to a known variable or field. */
+  public List<ValueReference> getUnresolvedScreenReferences() {
+    return unresolvedScreenReferences;
   }
 
   public void treeParser(ProparseListener listener) {

@@ -14,6 +14,11 @@
  ********************************************************************************/
 package org.prorefactor.treeparser;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
 import javax.inject.Inject;
 
 import org.antlr.v4.runtime.ParserRuleContext;
@@ -22,30 +27,59 @@ import org.prorefactor.core.ABLNodeType;
 import org.prorefactor.core.JPNode;
 import org.prorefactor.core.nodetypes.FieldRefNode;
 import org.prorefactor.core.nodetypes.RecordNameNode;
+import org.prorefactor.core.schema.IField;
+import org.prorefactor.proparse.antlr4.Proparse.AssignFieldContext;
+import org.prorefactor.proparse.antlr4.Proparse.AssignmentListContext;
 import org.prorefactor.proparse.antlr4.Proparse.CatchStatementContext;
+import org.prorefactor.proparse.antlr4.Proparse.ClearStatementContext;
 import org.prorefactor.proparse.antlr4.Proparse.DefineParameterStatementSub2DatasetContext;
+import org.prorefactor.proparse.antlr4.Proparse.DisplayItemContext;
+import org.prorefactor.proparse.antlr4.Proparse.DisplayItemsOrRecordContext;
+import org.prorefactor.proparse.antlr4.Proparse.DisplayStatementContext;
+import org.prorefactor.proparse.antlr4.Proparse.EnableStatementContext;
+import org.prorefactor.proparse.antlr4.Proparse.ExceptFieldsContext;
+import org.prorefactor.proparse.antlr4.Proparse.ExprTermArrayContext;
 import org.prorefactor.proparse.antlr4.Proparse.ExprTermAttributeContext;
+import org.prorefactor.proparse.antlr4.Proparse.ExprTermInUIContext;
 import org.prorefactor.proparse.antlr4.Proparse.ExprTermMethodCallContext;
 import org.prorefactor.proparse.antlr4.Proparse.ExprTermOtherContext;
 import org.prorefactor.proparse.antlr4.Proparse.ExprTermWidgetContext;
+import org.prorefactor.proparse.antlr4.Proparse.ExpressionTermContext;
 import org.prorefactor.proparse.antlr4.Proparse.Exprt2FieldContext;
 import org.prorefactor.proparse.antlr4.Proparse.FieldContext;
+import org.prorefactor.proparse.antlr4.Proparse.FieldExprContext;
+import org.prorefactor.proparse.antlr4.Proparse.FieldFrameOrBrowseContext;
+import org.prorefactor.proparse.antlr4.Proparse.FormItemContext;
+import org.prorefactor.proparse.antlr4.Proparse.FormItemsOrRecordContext;
+import org.prorefactor.proparse.antlr4.Proparse.FormatOptionContext;
+import org.prorefactor.proparse.antlr4.Proparse.FormatPhraseContext;
 import org.prorefactor.proparse.antlr4.Proparse.FunctionParamStandardDatasetContext;
 import org.prorefactor.proparse.antlr4.Proparse.ParameterArgDatasetContext;
 import org.prorefactor.proparse.antlr4.Proparse.ParameterArgDatasetHandleContext;
 import org.prorefactor.proparse.antlr4.Proparse.ParameterArgTableHandleContext;
+import org.prorefactor.proparse.antlr4.Proparse.PromptForStatementContext;
 import org.prorefactor.proparse.antlr4.Proparse.QueryIdentifierContext;
+import org.prorefactor.proparse.antlr4.Proparse.RecordAsFormItemContext;
 import org.prorefactor.proparse.antlr4.Proparse.RecordContext;
+import org.prorefactor.proparse.antlr4.Proparse.SetStatementContext;
+import org.prorefactor.proparse.antlr4.Proparse.UpdateStatementContext;
 import org.prorefactor.proparse.antlr4.Proparse.WidNameContext;
 import org.prorefactor.treeparser.symbols.Dataset;
 import org.prorefactor.treeparser.symbols.FieldBuffer;
+import org.prorefactor.treeparser.symbols.FieldContainer;
 import org.prorefactor.treeparser.symbols.Query;
 import org.prorefactor.treeparser.symbols.Symbol;
+import org.prorefactor.treeparser.symbols.TableBuffer;
+import org.prorefactor.treeparser.symbols.ValueReference;
+import org.prorefactor.treeparser.symbols.ValueReference.Access;
+import org.prorefactor.treeparser.symbols.ValueReference.Storage;
 import org.prorefactor.treeparser.symbols.Variable;
 
 import eu.rssw.pct.elements.DataType;
+import eu.rssw.pct.elements.PrimitiveDataType;
 
 public class TreeParserComputeReferences extends AbstractBlockProparseListener {
+  private final List<ValueReference> unresolvedScreenReferences = new ArrayList<>();
 
   @Inject
   public TreeParserComputeReferences(ParseUnit unit) {
@@ -55,6 +89,10 @@ public class TreeParserComputeReferences extends AbstractBlockProparseListener {
   @Inject
   public TreeParserComputeReferences(AbstractBlockProparseListener listener) {
     super(listener);
+  }
+
+  List<ValueReference> getUnresolvedScreenReferences() {
+    return List.copyOf(unresolvedScreenReferences);
   }
 
   @Override
@@ -118,6 +156,14 @@ public class TreeParserComputeReferences extends AbstractBlockProparseListener {
   @Override
   public void enterExprTermAttribute(ExprTermAttributeContext ctx) {
     ContextQualifier cq = contextQualifiers.get(ctx.attributeName().nonPunctuating());
+    if (isScreenAttribute(ctx) && !isDirectScreenField(ctx.expressionTerm())) {
+      if (cq == null)
+        cq = ContextQualifier.REF;
+      if (ContextQualifier.isRead(cq))
+        unresolvedScreenReferences.add(new ValueReference(Storage.SCREEN, Access.READ, support.getNode(ctx), null, true));
+      if (ContextQualifier.isWrite(cq))
+        unresolvedScreenReferences.add(new ValueReference(Storage.SCREEN, Access.WRITE, support.getNode(ctx), null, true));
+    }
     if (ctx.expressionTerm() instanceof ExprTermOtherContext) {
       ExprTermOtherContext ctx2 = (ExprTermOtherContext) ctx.expressionTerm();
       if (ctx2.expressionTerm2() instanceof Exprt2FieldContext) {
@@ -183,23 +229,292 @@ public class TreeParserComputeReferences extends AbstractBlockProparseListener {
     if (qual == null)
       qual = ContextQualifier.REF;
 
+    boolean resolvedClassVariable = false;
+    if (refNode.getSymbol() == null && support.isClass()) {
+      // Class members can be used before their definition.
+      FieldLookupResult result = rootScope.getRootBlock().lookupField(ctx.getText(), true);
+      if ((result != null) && (result.getSymbol() instanceof Variable variable)) {
+        refNode.setSymbol(variable);
+        resolvedClassVariable = true;
+      }
+    }
+
     if (refNode.getSymbol() != null) {
-      refNode.getSymbol().noteReference(refNode, refNode.getQualifier());
+      Symbol symbol = refNode.getSymbol();
+      ContextQualifier referenceQualifier = resolvedClassVariable ? qual : refNode.getQualifier();
+      ParseTree parent = ctx.getParent();
+      ParseTree usage = parent instanceof FieldExprContext ? parent.getParent() : null;
+      ParseTree statement = usage instanceof FormItemContext ? usage.getParent() : null;
+      if (statement instanceof FormItemsOrRecordContext)
+        statement = statement.getParent();
+      ExprTermAttributeContext widgetAttribute = widgetAttribute(ctx, symbol);
+
+      if (widgetAttribute != null && isScreenAttribute(widgetAttribute)) {
+        symbol.noteReferenceWithoutValueAccess(refNode, referenceQualifier);
+        ContextQualifier attributeQualifier = contextQualifiers.get(widgetAttribute.attributeName().nonPunctuating());
+        if (attributeQualifier == null)
+          attributeQualifier = ContextQualifier.REF;
+        FieldContainer container = attributeContainer(ctx, widgetAttribute);
+        if (ContextQualifier.isRead(attributeQualifier))
+          symbol.noteValueReference(Storage.SCREEN, Access.READ, refNode, container, false);
+        if (ContextQualifier.isWrite(attributeQualifier))
+          symbol.noteValueReference(Storage.SCREEN, Access.WRITE, refNode, container, false);
+      } else if (widgetAttribute != null) {
+        symbol.noteReferenceWithoutValueAccess(refNode, referenceQualifier);
+      } else if (usage instanceof AssignFieldContext) {
+        symbol.noteReferenceWithoutValueAccess(refNode, referenceQualifier);
+        FieldContainer container = refNode.getFieldContainer();
+        if (container == null && ctx.fieldFrameOrBrowse() != null)
+          container = lookupContainer(ctx.fieldFrameOrBrowse());
+        symbol.noteValueReference(Storage.SCREEN, Access.READ, refNode, container, false);
+        symbol.noteValueReference(Storage.BUFFER, Access.WRITE, refNode, null, false);
+      } else if (statement instanceof PromptForStatementContext || statement instanceof EnableStatementContext) {
+        symbol.noteReferenceWithoutValueAccess(refNode, referenceQualifier);
+        symbol.noteValueReference(Storage.SCREEN, Access.WRITE, refNode, container(statement), true);
+      } else if (statement instanceof SetStatementContext || statement instanceof UpdateStatementContext) {
+        FieldContainer container = container(statement);
+        symbol.noteReferenceWithoutValueAccess(refNode, referenceQualifier);
+        if (statement instanceof UpdateStatementContext) {
+          symbol.noteValueReference(Storage.BUFFER, Access.READ, refNode, null, false);
+          symbol.noteValueReference(Storage.SCREEN, Access.WRITE, refNode, container, false);
+        }
+        symbol.noteValueReference(Storage.SCREEN, Access.WRITE, refNode, container, true);
+        symbol.noteValueReference(Storage.SCREEN, Access.READ, refNode, container, false);
+        symbol.noteValueReference(Storage.BUFFER, Access.WRITE, refNode, null, false);
+      } else if ((ctx.INPUT() != null || refNode.getFieldContainer() != null)
+          && !ContextQualifier.isWrite(referenceQualifier)) {
+        FieldContainer container = refNode.getFieldContainer();
+        if (container == null && ctx.fieldFrameOrBrowse() != null)
+          container = lookupContainer(ctx.fieldFrameOrBrowse());
+        symbol.noteReference(refNode, referenceQualifier, Storage.SCREEN, container);
+      } else {
+        symbol.noteReference(refNode, referenceQualifier);
+      }
       if (refNode.getSymbol() instanceof FieldBuffer) {
         FieldBuffer fb = (FieldBuffer) refNode.getSymbol();
         if (fb.getBuffer() != null) {
           fb.getBuffer().noteReference(refNode, qual);
         }
       }
-    } else if (support.isClass()) {
-      // refNode.getSymbol() can return null if the symbol is accessed before being defined
-      // See unit test BugFixTest#testVarUsage2
-      FieldLookupResult result = rootScope.getRootBlock().lookupField(ctx.getText(), true);
-      if ((result != null) && (result.getSymbol() instanceof Variable)) {
-        refNode.setSymbol((Variable) result.getSymbol());
-        result.getSymbol().noteReference(refNode, qual);
+    }
+  }
+
+  @Override
+  public void exitDisplayItem(DisplayItemContext ctx) {
+    if (ctx.expression() == null || !(ctx.getParent() instanceof DisplayItemsOrRecordContext items)
+        || !(items.getParent() instanceof DisplayStatementContext))
+      return;
+    FieldRefNode target = null;
+    for (FormatPhraseContext phrase : ctx.formatPhrase()) {
+      for (FormatOptionContext option : phrase.formatOption()) {
+        if (option.LEXAT() != null && option.fieldExpr() != null)
+          target = (FieldRefNode) support.getNode(option.fieldExpr().field());
       }
     }
+    if (target == null) {
+      JPNode item = support.getNode(ctx);
+      if (item.getFirstChild() instanceof FieldRefNode field)
+        target = field;
+      else if (item.getFirstChild().getNodeType() == ABLNodeType.ARRAY_REFERENCE
+          && item.getFirstChild().getFirstChild() instanceof FieldRefNode field)
+        target = field;
+    }
+    if (target != null && target.getSymbol() != null) {
+      JPNode statement = support.getNode(ctx).getStatement();
+      target.getSymbol().noteValueReference(Storage.SCREEN, Access.WRITE, target,
+          statement == null ? null : statement.getFieldContainer(), false);
+    }
+  }
+
+  @Override
+  public void exitEnableStatement(EnableStatementContext ctx) {
+    if (ctx.allExceptFields() == null)
+      return;
+    FieldContainer container = container(ctx);
+    if (container == null)
+      return;
+    Set<Symbol> excluded = new HashSet<>();
+    if (ctx.allExceptFields().exceptFields() != null) {
+      for (FieldExprContext field : ctx.allExceptFields().exceptFields().fieldExpr()) {
+        JPNode node = support.getNode(field.field());
+        if (node != null && node.getSymbol() != null)
+          excluded.add(node.getSymbol());
+      }
+    }
+    for (Symbol symbol : container.getAllFields()) {
+      if (!excluded.contains(symbol))
+        symbol.noteValueReference(Storage.SCREEN, Access.WRITE, support.getNode(ctx), container, true);
+    }
+  }
+
+  @Override
+  public void exitClearStatement(ClearStatementContext ctx) {
+    FieldContainer container = container(ctx);
+    if (container == null && ctx.frameWidgetName() == null)
+      container = currentBlock.getDefaultFrame();
+    if (container != null) {
+      for (Symbol symbol : container.getAllFields())
+        symbol.noteValueReference(Storage.SCREEN, Access.WRITE, support.getNode(ctx), container, true);
+    }
+  }
+
+  @Override
+  public void exitPromptForStatement(PromptForStatementContext ctx) {
+    noteFormRecords(ctx.formItemsOrRecord(), ctx.exceptFields(), ctx, false, false);
+  }
+
+  @Override
+  public void exitSetStatement(SetStatementContext ctx) {
+    noteFormRecords(ctx.formItemsOrRecord(), ctx.exceptFields(), ctx, true, false);
+  }
+
+  @Override
+  public void exitUpdateStatement(UpdateStatementContext ctx) {
+    noteFormRecords(ctx.formItemsOrRecord(), ctx.exceptFields(), ctx, true, true);
+  }
+
+  @Override
+  public void exitDisplayStatement(DisplayStatementContext ctx) {
+    RecordAsFormItemContext record = ctx.displayItemsOrRecord().recordAsFormItem();
+    if (record != null) {
+      for (FieldBuffer field : recordFields(record.record(), ctx.exceptFields())) {
+        JPNode node = support.getNode(record.record());
+        field.noteValueReference(Storage.BUFFER, Access.READ, node, null, false);
+        field.noteValueReference(Storage.SCREEN, Access.WRITE, node, container(ctx), false);
+      }
+    }
+  }
+
+  @Override
+  public void exitAssignmentList(AssignmentListContext ctx) {
+    if (ctx.record() == null)
+      return;
+    for (FieldBuffer field : recordFields(ctx.record(), ctx.exceptFields())) {
+      JPNode node = support.getNode(ctx.record());
+      field.noteValueReference(Storage.SCREEN, Access.READ, node, null, false);
+      field.noteValueReference(Storage.BUFFER, Access.WRITE, node, null, false);
+    }
+  }
+
+  private void noteFormRecords(FormItemsOrRecordContext items, ExceptFieldsContext except, ParseTree statement,
+      boolean assign, boolean display) {
+    if (items.recordAsFormItem() != null)
+      noteFormRecord(items.recordAsFormItem(), except, statement, assign, display);
+    for (FormItemContext item : items.formItem()) {
+      if (item.recordAsFormItem() != null)
+        noteFormRecord(item.recordAsFormItem(), except, statement, assign, display);
+    }
+  }
+
+  private void noteFormRecord(RecordAsFormItemContext record, ExceptFieldsContext except, ParseTree statement,
+      boolean assign, boolean display) {
+    JPNode node = support.getNode(record.record());
+    FieldContainer container = container(statement);
+    for (FieldBuffer field : recordFields(record.record(), except)) {
+      if (display) {
+        field.noteValueReference(Storage.BUFFER, Access.READ, node, null, false);
+        field.noteValueReference(Storage.SCREEN, Access.WRITE, node, container, false);
+      }
+      field.noteValueReference(Storage.SCREEN, Access.WRITE, node, container, true);
+      if (assign) {
+        field.noteValueReference(Storage.SCREEN, Access.READ, node, container, false);
+        field.noteValueReference(Storage.BUFFER, Access.WRITE, node, null, false);
+      }
+    }
+  }
+
+  private Set<FieldBuffer> recordFields(RecordContext record, ExceptFieldsContext except) {
+    Set<FieldBuffer> fields = new HashSet<>();
+    JPNode node = support.getNode(record);
+    if (!(node instanceof RecordNameNode recordNode) || recordNode.getTableBuffer() == null)
+      return fields;
+    TableBuffer table = recordNode.getTableBuffer();
+    Set<IField> excluded = new HashSet<>();
+    if (except != null) {
+      for (FieldExprContext field : except.fieldExpr()) {
+        JPNode fieldNode = support.getNode(field.field());
+        if (fieldNode != null && fieldNode.getSymbol() instanceof FieldBuffer buffer)
+          excluded.add(buffer.getField());
+      }
+    }
+    for (IField field : table.getTable().getFieldSet()) {
+      if (!excluded.contains(field))
+        fields.add(table.getFieldBuffer(field));
+    }
+    return fields;
+  }
+
+  private FieldContainer container(ParseTree statement) {
+    JPNode node = support.getNode(statement);
+    return node == null ? null : node.getFieldContainer();
+  }
+
+  private ExprTermAttributeContext widgetAttribute(FieldContext field, Symbol symbol) {
+    if (!(symbol instanceof Primitive primitive) || primitive.getDataType() == null
+        || primitive.getDataType().getPrimitive() == PrimitiveDataType.HANDLE
+        || primitive.getDataType().getPrimitive() == PrimitiveDataType.CLASS)
+      return null;
+    ParseTree current = field.getParent();
+    while (current instanceof Exprt2FieldContext || current instanceof ExprTermOtherContext
+        || current instanceof ExprTermArrayContext || current instanceof ExprTermInUIContext) {
+      current = current.getParent();
+    }
+    if (current instanceof ExprTermAttributeContext attribute)
+      return attribute;
+    return null;
+  }
+
+  private boolean isScreenAttribute(ExprTermAttributeContext attribute) {
+    String name = attribute.attributeName().getText();
+    return attribute.attributeName().getStart().getType() == ABLNodeType.SCREENVALUE.getType()
+        || "screen-value".equalsIgnoreCase(name) || "input-value".equalsIgnoreCase(name);
+  }
+
+  private boolean isDirectScreenField(ExpressionTermContext term) {
+    if (term instanceof ExprTermArrayContext array)
+      return isDirectScreenField(array.expressionTerm());
+    if (term instanceof ExprTermInUIContext inUI)
+      return isDirectScreenField(inUI.expressionTerm());
+    if (term instanceof ExprTermOtherContext other && other.expressionTerm2() instanceof Exprt2FieldContext field) {
+      JPNode node = support.getNode(field.field());
+      if (node != null && node.getSymbol() instanceof Primitive primitive && primitive.getDataType() != null) {
+        var type = primitive.getDataType().getPrimitive();
+        return type != PrimitiveDataType.HANDLE && type != PrimitiveDataType.CLASS;
+      }
+    }
+    return false;
+  }
+
+  private FieldContainer attributeContainer(FieldContext field, ExprTermAttributeContext attribute) {
+    ParseTree current = field.getParent();
+    while (current != attribute) {
+      if (current instanceof ExprTermInUIContext inUI)
+        return lookupContainer(inUI);
+      current = current.getParent();
+    }
+    if (attribute.getParent() instanceof ExprTermInUIContext inUI)
+      return lookupContainer(inUI);
+    return null;
+  }
+
+  private FieldContainer lookupContainer(ExprTermInUIContext inUI) {
+    String name = inUI.inuic().widgetname().getText();
+    if (inUI.inuic().FRAME() != null)
+      return (FieldContainer) currentScope.lookupWidget(ABLNodeType.FRAME.getType(), name);
+    if (inUI.inuic().BROWSE() != null) {
+      var widget = currentScope.lookupFieldLevelWidget(name);
+      if (widget instanceof FieldContainer container)
+        return container;
+    }
+    return null;
+  }
+
+  private FieldContainer lookupContainer(FieldFrameOrBrowseContext frameOrBrowse) {
+    String name = frameOrBrowse.widgetname().getText();
+    if (frameOrBrowse.FRAME() != null)
+      return (FieldContainer) currentScope.lookupWidget(ABLNodeType.FRAME.getType(), name);
+    var widget = currentScope.lookupFieldLevelWidget(name);
+    return widget instanceof FieldContainer container ? container : null;
   }
 
   private void setSymbolOnRef(ParserRuleContext ctx, Symbol symbol) {

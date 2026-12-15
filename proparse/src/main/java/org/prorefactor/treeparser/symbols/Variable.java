@@ -129,8 +129,8 @@ public class Variable extends Symbol implements Primitive {
   }
 
   @Override
-  public void noteReference(JPNode node, ContextQualifier contextQualifier) {
-    super.noteReference(node, contextQualifier);
+  public void noteReferenceWithoutValueAccess(JPNode node, ContextQualifier contextQualifier) {
+    super.noteReferenceWithoutValueAccess(node, contextQualifier);
     if (contextQualifier == ContextQualifier.UPDATING_UI)
       graphicalComponent = true;
     if ((node != null) && (contextQualifier != null)) {

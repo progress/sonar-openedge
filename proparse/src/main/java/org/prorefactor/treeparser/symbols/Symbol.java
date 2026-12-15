@@ -15,12 +15,17 @@
  ********************************************************************************/
 package org.prorefactor.treeparser.symbols;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
 import org.prorefactor.core.JPNode;
 import org.prorefactor.treeparser.ContextQualifier;
 import org.prorefactor.treeparser.TreeParserSymbolScope;
+import org.prorefactor.treeparser.symbols.ValueReference.Access;
+import org.prorefactor.treeparser.symbols.ValueReference.Storage;
 
 /**
  * Base class for any type of symbol which needs to be kept track of when parsing a 4gl compile unit's AST.
@@ -40,6 +45,7 @@ public abstract class Symbol implements ISymbol {
   private int numReads = 0;
   private int numWrites = 0;
   private int numRefd = 0;
+  private List<ValueReference> valueReferences;
   private boolean outputPrm = false;
   private ISymbol like;
 
@@ -101,6 +107,21 @@ public abstract class Symbol implements ISymbol {
 
   @Override
   public void noteReference(JPNode node, ContextQualifier contextQualifier) {
+    noteReference(node, contextQualifier, Storage.BUFFER, null);
+  }
+
+  public void noteReference(JPNode node, ContextQualifier contextQualifier, Storage storage,
+      FieldContainer container) {
+    noteReferenceWithoutValueAccess(node, contextQualifier);
+    if (contextQualifier == null || (!(this instanceof Variable) && !(this instanceof FieldBuffer)))
+      return;
+    if (ContextQualifier.isRead(contextQualifier))
+      noteValueReference(storage, Access.READ, node, container, false);
+    if (ContextQualifier.isWrite(contextQualifier))
+      noteValueReference(storage, Access.WRITE, node, container, false);
+  }
+
+  public void noteReferenceWithoutValueAccess(JPNode node, ContextQualifier contextQualifier) {
     if (contextQualifier == null)
       return;
     allRefsCount++;
@@ -112,6 +133,49 @@ public abstract class Symbol implements ISymbol {
     }
     if (ContextQualifier.isReference(contextQualifier))
       numRefd++;
+  }
+
+  public void noteValueReference(Storage storage, Access access, JPNode node, FieldContainer container,
+      boolean potential) {
+    if (valueReferences == null)
+      valueReferences = new ArrayList<>();
+    valueReferences.add(new ValueReference(storage, access, node, container, potential));
+  }
+
+  /**
+   * Known accesses to variable, record-buffer and screen values. Legacy reference counters are unchanged.
+   * Screen containers can be unknown, and indirect widget-handle accesses cannot be attributed to a symbol.
+   */
+  public List<ValueReference> getValueReferences() {
+    return valueReferences == null ? Collections.emptyList() : Collections.unmodifiableList(valueReferences);
+  }
+
+  public int getNumBufferReads() {
+    return countValueReferences(Storage.BUFFER, Access.READ);
+  }
+
+  public int getNumBufferWrites() {
+    return countValueReferences(Storage.BUFFER, Access.WRITE);
+  }
+
+  public int getNumScreenReads() {
+    return countValueReferences(Storage.SCREEN, Access.READ);
+  }
+
+  /** Includes potential writes, such as user input to an enabled field. */
+  public int getNumScreenWrites() {
+    return countValueReferences(Storage.SCREEN, Access.WRITE);
+  }
+
+  private int countValueReferences(Storage storage, Access access) {
+    if (valueReferences == null)
+      return 0;
+    int count = 0;
+    for (ValueReference reference : valueReferences) {
+      if (reference.storage() == storage && reference.access() == access)
+        count++;
+    }
+    return count;
   }
 
   @Override

@@ -45,6 +45,8 @@ import org.prorefactor.treeparser.symbols.TableBuffer;
 import org.prorefactor.treeparser.symbols.Variable;
 import org.prorefactor.treeparser.symbols.Variable.ReadWrite;
 import org.prorefactor.treeparser.symbols.Variable.ReadWriteReference;
+import org.prorefactor.treeparser.symbols.ValueReference.Access;
+import org.prorefactor.treeparser.symbols.ValueReference.Storage;
 import org.prorefactor.treeparser.symbols.widgets.IFieldLevelWidget;
 import org.testng.annotations.BeforeTest;
 import org.testng.annotations.Test;
@@ -2357,9 +2359,263 @@ public class TreeParser03Test extends AbstractProparseTest {
     var variable = unit.getRootScope().getVariable("hold-binloc");
     assertNotNull(variable);
     assertEquals(variable.getNumReads(), 1);
-    assertEquals(variable.getNumWrites(), 1);
-    assertEquals(variable.getNumReferenced(), 2);
+    assertEquals(variable.getNumWrites(), 0);
+    assertEquals(variable.getNumReferenced(), 3);
     assertTrue(variable.isReferencedInFrame());
+    assertEquals(variable.getNumBufferReads(), 0);
+    assertEquals(variable.getNumBufferWrites(), 0);
+    assertEquals(variable.getNumScreenReads(), 1);
+    assertEquals(variable.getNumScreenWrites(), 2);
+    var screenReferences = variable.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN).toList();
+    assertNotNull(screenReferences.get(0).container());
+    assertTrue(screenReferences.stream().allMatch(ref -> ref.container() == screenReferences.get(0).container()),
+        screenReferences.toString());
+    assertTrue(screenReferences.stream().allMatch(ref -> ref.node() != null));
+  }
+
+  @Test
+  public void testScreenAndVariableAccesses() {
+    var code = """
+        define variable a as character no-undo.
+        define variable b as character no-undo.
+        form a b with frame f1.
+        display a @ b with frame f1.
+        enable a with frame f1.
+        assign a.
+        set b with frame f1.
+        update a with frame f1.
+        """;
+    var unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var a = unit.getRootScope().getVariable("a");
+    var b = unit.getRootScope().getVariable("b");
+    assertNotNull(a);
+    assertNotNull(b);
+    assertEquals(a.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.BUFFER && ref.access() == Access.READ).count(), 2L);
+    assertEquals(a.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.BUFFER && ref.access() == Access.WRITE).count(), 2L);
+    assertEquals(a.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN && ref.access() == Access.READ).count(), 2L);
+    assertEquals(a.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN && ref.access() == Access.WRITE).count(), 3L);
+    assertEquals(b.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.BUFFER && ref.access() == Access.READ).count(), 0L);
+    assertEquals(b.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.BUFFER && ref.access() == Access.WRITE).count(), 1L);
+    assertEquals(b.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN && ref.access() == Access.READ).count(), 1L);
+    assertEquals(b.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN && ref.access() == Access.WRITE).count(), 2L);
+  }
+
+  @Test
+  public void testScreenValueAttributesAndFrames() {
+    var code = """
+        define variable a as character no-undo.
+        define variable h as handle no-undo.
+        form a with frame f1.
+        form a with frame f2.
+        prompt-for a with frame f1.
+        prompt-for a with frame f2.
+        a:screen-value in frame f1 = "hello".
+        message a:input-value in frame f2 a:format h:screen-value.
+        """;
+    var unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var a = unit.getRootScope().getVariable("a");
+    var h = unit.getRootScope().getVariable("h");
+    assertNotNull(a);
+    assertNotNull(h);
+    var screenWrites = a.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN && ref.access() == Access.WRITE).toList();
+    assertEquals(screenWrites.size(), 3);
+    assertNotNull(screenWrites.get(0).container());
+    assertNotNull(screenWrites.get(1).container());
+    assertNotEquals(screenWrites.get(0).container(), screenWrites.get(1).container());
+    assertEquals(screenWrites.get(2).container(), screenWrites.get(0).container());
+    assertEquals(a.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN && ref.access() == Access.READ).count(), 1L);
+    assertEquals(a.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN && ref.access() == Access.READ).findFirst().get().container(),
+        screenWrites.get(1).container());
+    assertEquals(a.getValueReferences().stream().filter(ref -> ref.storage() == Storage.BUFFER).count(), 0L);
+    assertEquals(h.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.BUFFER && ref.access() == Access.READ).count(), 1L);
+    assertEquals(h.getValueReferences().stream().filter(ref -> ref.storage() == Storage.SCREEN).count(), 0L);
+    assertEquals(unit.getUnresolvedScreenReferences().size(), 1);
+    assertEquals(unit.getUnresolvedScreenReferences().get(0).access(), Access.READ);
+    assertTrue(unit.getUnresolvedScreenReferences().get(0).potential());
+  }
+
+  @Test
+  public void testScreenAccessesForRecordsAndEnableAll() {
+    var code = """
+        define temp-table tt field x as character field y as character.
+        define variable a as character no-undo.
+        define variable b as character no-undo.
+        form a b tt.x tt.y with frame f1.
+        enable all except b with frame f1.
+        display tt except y with frame f1.
+        prompt-for tt except y with frame f1.
+        assign tt except y.
+        """;
+    var unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var a = unit.getRootScope().getVariable("a");
+    var b = unit.getRootScope().getVariable("b");
+    var table = unit.getRootScope().lookupBuffer("tt");
+    assertNotNull(a);
+    assertNotNull(b);
+    assertNotNull(table);
+    var x = table.getFieldBuffer(table.getTable().lookupField("x"));
+    var y = table.getFieldBuffer(table.getTable().lookupField("y"));
+    assertEquals(a.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN && ref.access() == Access.WRITE && ref.potential()).count(), 1L);
+    assertEquals(b.getValueReferences().stream().filter(ref -> ref.storage() == Storage.SCREEN).count(), 0L);
+    assertEquals(x.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN && ref.access() == Access.WRITE).count(), 3L);
+    assertEquals(x.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN && ref.access() == Access.READ).count(), 1L);
+    assertEquals(x.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.BUFFER && ref.access() == Access.READ).count(), 1L);
+    assertEquals(x.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.BUFFER && ref.access() == Access.WRITE).count(), 1L);
+    assertEquals(y.getValueReferences().stream()
+        .filter(ref -> ref.storage() == Storage.SCREEN && ref.access() == Access.WRITE).count(), 1L);
+    assertEquals(y.getValueReferences().stream().filter(ref -> ref.storage() == Storage.BUFFER).count(), 0L);
+  }
+
+  @Test
+  public void testClearFrameAccess() {
+    var code = """
+        define variable a as character no-undo.
+        form a with frame f1.
+        clear frame f1 no-pause.
+        """;
+    var unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var a = unit.getRootScope().getVariable("a");
+    assertNotNull(a);
+    assertNotNull(unit.getTopNode().query(ABLNodeType.CLEAR).get(0).getFieldContainer());
+    assertTrue(unit.getTopNode().query(ABLNodeType.CLEAR).get(0).getFieldContainer().getAllFields().contains(a));
+    var references = a.getValueReferences();
+    assertEquals(references.size(), 1);
+    assertEquals(references.get(0).storage(), Storage.SCREEN);
+    assertEquals(references.get(0).access(), Access.WRITE);
+    assertTrue(references.get(0).potential());
+    assertNotNull(references.get(0).container());
+  }
+
+  @Test
+  public void testExportDoesNotWriteScreenValue() {
+    var code = """
+        define variable a as character no-undo.
+        export a.
+        """;
+    var unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var a = unit.getRootScope().getVariable("a");
+    assertNotNull(a);
+    assertEquals(a.getNumBufferReads(), 1);
+    assertEquals(a.getNumScreenWrites(), 0);
+  }
+
+  @Test
+  public void testDisplayArrayElement() {
+    var code = """
+        define variable a as character extent 2 no-undo.
+        display a[1] with frame f1.
+        """;
+    var unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var a = unit.getRootScope().getVariable("a");
+    assertNotNull(a);
+    assertEquals(a.getNumBufferReads(), 1);
+    assertEquals(a.getNumScreenWrites(), 1);
+  }
+
+  @Test
+  public void testScreenAccessesForField() {
+    var code = """
+        define temp-table tt field x as character.
+        form tt.x with frame f1.
+        prompt-for tt.x with frame f1.
+        message input frame f1 tt.x.
+        """;
+    var unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var table = unit.getRootScope().lookupBuffer("tt");
+    assertNotNull(table);
+    var x = table.getFieldBuffer(table.getTable().lookupField("x"));
+    assertEquals(x.getNumBufferReads(), 0);
+    assertEquals(x.getNumBufferWrites(), 0);
+    assertEquals(x.getNumScreenReads(), 1);
+    assertEquals(x.getNumScreenWrites(), 1);
+    assertNotNull(x.getValueReferences().get(0).container());
+    assertEquals(x.getValueReferences().get(1).container(), x.getValueReferences().get(0).container());
+  }
+
+  @Test
+  public void testAssignFromNamedFrame() {
+    var code = """
+        define variable a as character no-undo.
+        form a with frame f1.
+        assign input frame f1 a.
+        assign input frame f1 a = "value".
+        """;
+    var unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var a = unit.getRootScope().getVariable("a");
+    assertNotNull(a);
+    assertEquals(a.getNumBufferWrites(), 2);
+    assertEquals(a.getNumScreenReads(), 1);
+    assertEquals(a.getNumScreenWrites(), 0);
+    assertNotNull(a.getValueReferences().stream().filter(ref -> ref.storage() == Storage.SCREEN)
+        .findFirst().get().container());
+  }
+
+  @Test
+  public void testAbbreviatedAndDynamicScreenValueWrites() {
+    var code = """
+        define variable a as character no-undo.
+        define variable h as handle no-undo.
+        form a with frame f1.
+        a:screen-val = "one".
+        h:screen-value = "two".
+        """;
+    var unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var a = unit.getRootScope().getVariable("a");
+    var h = unit.getRootScope().getVariable("h");
+    assertNotNull(a);
+    assertNotNull(h);
+    assertEquals(a.getNumScreenWrites(), 1);
+    assertEquals(a.getNumBufferWrites(), 0);
+    assertEquals(h.getNumBufferReads(), 1);
+    assertEquals(h.getNumScreenWrites(), 0);
+    assertEquals(unit.getUnresolvedScreenReferences().size(), 1);
+    assertEquals(unit.getUnresolvedScreenReferences().get(0).access(), Access.WRITE);
+    assertTrue(unit.getUnresolvedScreenReferences().get(0).potential());
   }
 
   @Test
