@@ -1776,7 +1776,7 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
     ContextQualifier qual = contextQualifiers.get(ctx);
     if (qual == null)
       qual = ContextQualifier.REF;
-    field(ctx, (FieldRefNode) support.getNode(ctx), null, ctx.id.getText(), qual, tnr);
+    field(ctx, (FieldRefNode) support.getNode(ctx), ctx.id.getText(), qual, tnr);
   }
 
   @Override
@@ -2543,36 +2543,24 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
     frameStack.browseRefNode(idAST, currentScope);
   }
 
-  private void field(ParseTree ctx, FieldRefNode refNode, JPNode idNode, String name, ContextQualifier cq,
+  private void field(ParseTree ctx, FieldRefNode refNode, String name, ContextQualifier cq,
       TableNameResolution resolution) {
-    LOG.trace("Entering field {} {} {} {}", refNode, idNode, cq, resolution);
-    FieldLookupResult result = null;
-
+    LOG.trace("Entering field {} {} {}", refNode, cq, resolution);
     refNode.setContextQualifier(cq);
 
-    JPNode stmtNode = refNode.getStatement();
     // Check if this is a FieldRef being "inline defined". If so, we define it right now.
     // refNode.isInlineVar returns true for all variable references, not only in the definition node
     if (refNode.isInlineVar() && (currentScope.getVariable(name) == null)) {
       addToSymbolScope(defineVariable(ctx, refNode, name, Variable.Type.VARIABLE));
     }
+
     if (cq == ContextQualifier.STATIC) {
-      ITypeInfo info = refSession.getTypeInfoCI(support.lookupClassName(refNode.getIdNode().getText()));
-      refNode.setStaticReference(
-          info == null ? ((ProgramRootNode) rootScope.getRootBlock().getNode()).getTypeInfoProvider().apply(
-              BuiltinClasses.PLO_CLASSNAME) : info);
-      if (LOG.isTraceEnabled())
-        LOG.trace("Static reference to {} - TypeInfo: {}", refNode.getIdNode().getText(),
-            refNode.getStaticReference().getTypeName());
-    } else if ((refNode.getParent() != null) && (refNode.getParent().getNodeType() == ABLNodeType.USING)
-        && (stmtNode.getNodeType() != ABLNodeType.BUFFERCOPY)
-        && (stmtNode.getNodeType() != ABLNodeType.BUFFERCOMPARE)) {
-      // First condition : there seems to be an implicit INPUT in USING phrases in a record phrase.
-      // Second condition :I've seen at least one instance of "INPUT objHandle:attribute" in code,
-      // which for some reason compiled clean. As far as I'm aware, the INPUT was
-      // meaningless, and the compiler probably should have complained about it.
-      // At any rate, the handle:attribute isn't an input field, and we don't want
-      // to try to look up the handle using frame field rules.
+      setStaticReference(refNode);
+      return;
+    }
+
+    FieldLookupResult result;
+    if (isImplicitInputField(refNode)) {
       // Searching the frames for an existing INPUT field is very different than
       // the usual field/variable lookup rules. It is done based on what is in
       // the referenced FRAME or BROWSE, or what is found in the frames most
@@ -2580,49 +2568,84 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
       result = frameStack.inputFieldLookup(refNode, currentScope);
     } else if (resolution == TableNameResolution.ANY) {
       // Lookup the field, with special handling for FIELDS/USING/EXCEPT phrases
-      boolean getBufferScope = (cq != ContextQualifier.SYMBOL);
-      result = currentBlock.lookupField(name, getBufferScope);
+      result = currentBlock.lookupField(name, cq != ContextQualifier.SYMBOL);
     } else {
-      // If we are in a FIELDS phrase, then we know which table the field is from.
-      // The field lookup in Table expects an unqualified name.
-      String[] parts = Strings.nullToEmpty(name).split("\\.");
-      String fieldPart = parts.length > 0 ? parts[parts.length - 1] : "";
-      TableBuffer ourBuffer = resolution == TableNameResolution.PREVIOUS ? prevTableReferenced : lastTableReferenced;
-      IField field = ourBuffer.getTable().lookupField(fieldPart);
-      if (field == null) {
-        // The OpenEdge compiler seems to ignore invalid tokens in a FIELDS phrase.
-        // As a result, some questionable code will fail to parse here if we don't also ignore those here.
-        // Sigh. This would be a good lint rule.
-        ABLNodeType parentType = refNode.getParent().getNodeType();
-        if ((parentType == ABLNodeType.FIELDS) || (parentType == ABLNodeType.EXCEPT) || (parentType == ABLNodeType.RELATIONFIELDS))
-          return;
-      }
-      FieldBuffer fieldBuffer = ourBuffer.getFieldBuffer(field);
-      result = new FieldLookupResult.Builder().setSymbol(fieldBuffer).build();
+      result = lookupFieldInReferencedTable(refNode, name, resolution);
     }
 
-    if (result == null)
-      return;
+    if (result != null)
+      applyLookupResult(refNode, result);
+  }
 
+  private void setStaticReference(FieldRefNode refNode) {
+    String className = refNode.getIdNode().getText();
+    ITypeInfo info = refSession.getTypeInfoCI(support.lookupClassName(className));
+    if (info == null) {
+      info = ((ProgramRootNode) rootScope.getRootBlock().getNode()).getTypeInfoProvider().apply(
+          BuiltinClasses.PLO_CLASSNAME);
+    }
+    refNode.setStaticReference(info);
+    if (LOG.isTraceEnabled())
+      LOG.trace("Static reference to {} - TypeInfo: {}", className, refNode.getStaticReference().getTypeName());
+  }
+
+  /**
+   * There seems to be an implicit INPUT in USING phrases in a record phrase (but not in BUFFER-COPY and BUFFER-COMPARE
+   * statements).
+   */
+  private boolean isImplicitInputField(FieldRefNode refNode) {
+    JPNode parent = refNode.getParent();
+    if ((parent == null) || (parent.getNodeType() != ABLNodeType.USING))
+      return false;
+    ABLNodeType stmtType = refNode.getStatement().getNodeType();
+    return (stmtType != ABLNodeType.BUFFERCOPY) && (stmtType != ABLNodeType.BUFFERCOMPARE);
+  }
+
+  /**
+   * Lookup field in the last (or previous) referenced table. If we are in a FIELDS phrase, then we know which table the
+   * field is from.
+   *
+   * @return Null if the field is unknown and has to be ignored
+   */
+  private FieldLookupResult lookupFieldInReferencedTable(FieldRefNode refNode, String name,
+      TableNameResolution resolution) {
+    // The field lookup in Table expects an unqualified name.
+    String[] parts = Strings.nullToEmpty(name).split("\\.");
+    String fieldPart = parts.length > 0 ? parts[parts.length - 1] : "";
+    TableBuffer ourBuffer = resolution == TableNameResolution.PREVIOUS ? prevTableReferenced : lastTableReferenced;
+    IField field = ourBuffer.getTable().lookupField(fieldPart);
+    if (field == null) {
+      // The OpenEdge compiler seems to ignore invalid tokens in a FIELDS phrase.
+      // As a result, some questionable code will fail to parse here if we don't also ignore those here.
+      // Sigh. This would be a good lint rule.
+      ABLNodeType parentType = refNode.getParent().getNodeType();
+      if ((parentType == ABLNodeType.FIELDS) || (parentType == ABLNodeType.EXCEPT)
+          || (parentType == ABLNodeType.RELATIONFIELDS))
+        return null;
+    }
+    return new FieldLookupResult.Builder().setSymbol(ourBuffer.getFieldBuffer(field)).build();
+  }
+
+  /** Assign symbol, buffer scope and other attributes found during field lookup to the node */
+  private void applyLookupResult(FieldRefNode refNode, FieldLookupResult result) {
     if (result.isUnqualified())
       refNode.setUnqualifiedField(true);
     if (result.isAbbreviated())
       refNode.setAbbrev(true);
-
-    // Buffer attributes
-    if (result.getBufferScope() != null) {
+    if (result.getBufferScope() != null)
       refNode.setBufferScope(result.getBufferScope());
-    }
 
     refNode.setSymbol((Symbol) result.getSymbol());
-    if (result.getSymbol() instanceof FieldBuffer fb) {
-      if ((fb.getField() == null) || (fb.getField().getTable() == null))
-        refNode.setStoreType(IConstants.ST_TTABLE);
-      else
-        refNode.setStoreType(fb.getField().getTable().getTableType().getStoreType());
-    } else {
-      refNode.setStoreType(IConstants.ST_VAR);
+    refNode.setStoreType(getStoreType(result.getSymbol()));
+  }
+
+  private static int getStoreType(ISymbol symbol) {
+    if (symbol instanceof FieldBuffer fb) {
+      IField field = fb.getField();
+      return (field == null) || (field.getTable() == null) ? IConstants.ST_TTABLE
+          : field.getTable().getTableType().getStoreType();
     }
+    return IConstants.ST_VAR;
   }
 
   private String indent() {
