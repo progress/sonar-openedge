@@ -134,8 +134,14 @@ public class Variable extends Symbol implements Primitive {
     if (contextQualifier == ContextQualifier.UPDATING_UI)
       graphicalComponent = true;
     if ((node != null) && (contextQualifier != null)) {
+      // Order follows the execution: value is read (and displayed), screen value is changed by the user, then screen
+      // value is read and assigned to the variable
       if (ContextQualifier.isRead(contextQualifier))
         readWriteRefs.add(new ReadWriteReference(ReadWrite.READ, node));
+      if (ContextQualifier.isScreenValueWrite(contextQualifier))
+        readWriteRefs.add(new ReadWriteReference(ReadWrite.SCREEN_VALUE_WRITE, node));
+      if (ContextQualifier.isScreenValueRead(contextQualifier))
+        readWriteRefs.add(new ReadWriteReference(ReadWrite.SCREEN_VALUE_READ, node));
       if (ContextQualifier.isWrite(contextQualifier))
         readWriteRefs.add(new ReadWriteReference(ReadWrite.WRITE, node));
     }
@@ -167,7 +173,23 @@ public class Variable extends Symbol implements Primitive {
   }
 
   public enum ReadWrite {
-    READ, WRITE;
+    /**
+     * Value of the variable is read
+     */
+    READ,
+    /**
+     * Value of the variable is changed
+     */
+    WRITE,
+    /**
+     * Screen value of the variable (in a frame or browse) is read, the value of the variable itself is not
+     */
+    SCREEN_VALUE_READ,
+    /**
+     * Screen value of the variable (in a frame or browse) is changed, or can be changed by the user. The value of the
+     * variable itself is not changed
+     */
+    SCREEN_VALUE_WRITE;
   }
 
   public static class ReadWriteReference {

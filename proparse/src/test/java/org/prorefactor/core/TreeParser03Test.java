@@ -27,11 +27,13 @@ import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 
+import org.prorefactor.core.nodetypes.FieldRefNode;
 import org.prorefactor.core.schema.ITable;
 import org.prorefactor.core.util.SportsSchema;
 import org.prorefactor.core.util.UnitTestProparseSettings;
 import org.prorefactor.refactor.RefactorSession;
 import org.prorefactor.treeparser.AbstractProparseTest;
+import org.prorefactor.treeparser.ContextQualifier;
 import org.prorefactor.treeparser.Parameter;
 import org.prorefactor.treeparser.ParseUnit;
 import org.prorefactor.treeparser.TreeParserSymbolScope;
@@ -283,11 +285,13 @@ public class TreeParser03Test extends AbstractProparseTest {
     assertEquals(var1.getName(), "zz");
     assertEquals(var1.getNumReads(), 1);
     assertEquals(var1.getNumWrites(), 0);
-    assertEquals(var1.getReadWriteReferences().size(), 1);
+    assertEquals(var1.getNumScreenValueWrites(), 1);
+    assertEquals(var1.getReadWriteReferences().size(), 2);
     ReadWriteReference ref1 = var1.getReadWriteReferences().get(0);
     assertEquals(ref1.getType(), ReadWrite.READ);
     assertEquals(ref1.getNode().getStatement().getNodeType(), ABLNodeType.DISPLAY);
     assertEquals(ref1.getNode().getStatement().getLine(), 8);
+    assertEquals(var1.getReadWriteReferences().get(1).getType(), ReadWrite.SCREEN_VALUE_WRITE);
 
     List<Routine> lst2 = unit.getRootScope().lookupRoutines("f2");
     assertEquals(lst2.size(), 1);
@@ -2340,6 +2344,15 @@ public class TreeParser03Test extends AbstractProparseTest {
     assertFalse(b2.isReferencedInFrame());
   }
 
+  private static void assertReadWrite(Variable v, int reads, int writes, int screenValueReads,
+      int screenValueWrites) {
+    assertNotNull(v);
+    assertEquals(v.getNumReads(), reads, "Reads of " + v.getName());
+    assertEquals(v.getNumWrites(), writes, "Writes of " + v.getName());
+    assertEquals(v.getNumScreenValueReads(), screenValueReads, "Screen value reads of " + v.getName());
+    assertEquals(v.getNumScreenValueWrites(), screenValueWrites, "Screen value writes of " + v.getName());
+  }
+
   @Test
   public void testAssignFromScreen() {
     var code = """
@@ -2368,6 +2381,193 @@ public class TreeParser03Test extends AbstractProparseTest {
     var x3 = root.getVariable("x3");
     assertEquals(x3.getNumReads(), 1);
     assertEquals(x3.getNumWrites(), 1);
+  }
+
+  @Test
+  public void testScreenValue01() {
+    // Issue #1248
+    var code = """
+        define variable hold-binloc as character format "x(13)" no-undo.
+        form hold-binloc label "Bin Loc" with frame f-item.
+        display "A-01-02" @ hold-binloc with frame f-item.
+        prompt-for hold-binloc with frame f-item.
+        if input frame f-item hold-binloc > "" then
+          message "Bin entered".
+        """;
+    ParseUnit unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var v = unit.getRootScope().getVariable("hold-binloc");
+    assertReadWrite(v, 0, 0, 1, 2);
+    assertEquals(v.getNumReferenced(), 4);
+    assertTrue(v.isReferencedInFrame());
+    var refs = v.getReadWriteReferences();
+    assertEquals(refs.size(), 3);
+    assertEquals(refs.get(0).getType(), ReadWrite.SCREEN_VALUE_WRITE);
+    assertEquals(refs.get(0).getNode().getStatement().getNodeType(), ABLNodeType.DISPLAY);
+    assertEquals(refs.get(1).getType(), ReadWrite.SCREEN_VALUE_WRITE);
+    assertEquals(refs.get(1).getNode().getStatement().getNodeType(), ABLNodeType.PROMPTFOR);
+    assertEquals(refs.get(2).getType(), ReadWrite.SCREEN_VALUE_READ);
+    assertEquals(refs.get(2).getNode().getStatement().getNodeType(), ABLNodeType.IF);
+  }
+
+  @Test
+  public void testScreenValue02() {
+    var code = """
+        define variable x1 as character no-undo.
+        define variable x2 as integer no-undo.
+        define variable x3 as character no-undo.
+        define variable x4 as character no-undo.
+        define variable x5 as character no-undo.
+        define variable x6 as character no-undo.
+        define variable x7 as character no-undo.
+        define variable hnd as handle no-undo.
+        define frame f1 x1 x2 x3 x4 x5 x6 x7.
+        enable x1 with frame f1.
+        if x1 entered then message "x1".
+        x2:screen-value in frame f1 = "12".
+        message x2:screen-value in frame f1 x2:label in frame f1.
+        x3:screen-value in frame f1 += "a".
+        update x4 with frame f1.
+        display x5 with frame f1.
+        display x6 + "a" @ x7 with frame f1.
+        message input x7 hnd:screen-value.
+        """;
+    ParseUnit unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var root = unit.getRootScope();
+    // ENABLE and ENTERED
+    assertReadWrite(root.getVariable("x1"), 0, 0, 1, 1);
+    // SCREEN-VALUE attribute, other attributes don't count
+    assertReadWrite(root.getVariable("x2"), 0, 0, 1, 1);
+    // SCREEN-VALUE attribute, shorthand operator
+    assertReadWrite(root.getVariable("x3"), 0, 0, 1, 1);
+    // UPDATE
+    assertReadWrite(root.getVariable("x4"), 1, 1, 1, 1);
+    var refs = root.getVariable("x4").getReadWriteReferences();
+    assertEquals(refs.size(), 4);
+    assertEquals(refs.get(0).getType(), ReadWrite.READ);
+    assertEquals(refs.get(1).getType(), ReadWrite.SCREEN_VALUE_WRITE);
+    assertEquals(refs.get(2).getType(), ReadWrite.SCREEN_VALUE_READ);
+    assertEquals(refs.get(3).getType(), ReadWrite.WRITE);
+    // DISPLAY
+    assertReadWrite(root.getVariable("x5"), 1, 0, 0, 1);
+    // Expression displayed at the position of another field
+    assertReadWrite(root.getVariable("x6"), 1, 0, 0, 0);
+    assertReadWrite(root.getVariable("x7"), 0, 0, 1, 1);
+    // Attribute of a handle reads the handle
+    assertReadWrite(root.getVariable("hnd"), 1, 0, 0, 0);
+  }
+
+  @Test
+  public void testScreenValue03() {
+    var code = """
+        define variable arr as character extent 3 no-undo.
+        define variable x1 as character no-undo.
+        define variable x2 as character no-undo.
+        define variable x3 as character no-undo.
+        form arr x1 x2 "Label" @ x3 with frame f2.
+        prompt-for arr[1] with frame f2.
+        message input frame f2 arr[1] arr[2]:screen-value in frame f2 arr[3].
+        set x1 with frame f2.
+        display x2 + "a" with frame f2.
+        """;
+    ParseUnit unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var root = unit.getRootScope();
+    // Array elements
+    assertReadWrite(root.getVariable("arr"), 1, 0, 2, 1);
+    // SET doesn't read the value
+    assertReadWrite(root.getVariable("x1"), 0, 1, 1, 1);
+    var refs = root.getVariable("x1").getReadWriteReferences();
+    assertEquals(refs.size(), 3);
+    assertEquals(refs.get(0).getType(), ReadWrite.SCREEN_VALUE_WRITE);
+    assertEquals(refs.get(1).getType(), ReadWrite.SCREEN_VALUE_READ);
+    assertEquals(refs.get(2).getType(), ReadWrite.WRITE);
+    // Only a simple field reference writes the screen value in a DISPLAY statement
+    assertReadWrite(root.getVariable("x2"), 1, 0, 0, 0);
+    // '@' in a FORM statement is just a position
+    assertReadWrite(root.getVariable("x3"), 0, 0, 0, 0);
+  }
+
+  @Test
+  public void testScreenValue04() {
+    var code = """
+        define variable x1 as character no-undo.
+        define frame f3 x1 customer.name.
+        enable x1 customer.name with frame f3.
+        find first customer where customer.name = input frame f3 customer.name no-error.
+        message customer.name:screen-value in frame f3.
+        """;
+    ParseUnit unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var fieldRefs = unit.getTopNode().queryMainFile(ABLNodeType.FIELD_REF);
+    var nameRefs = fieldRefs.stream().filter(n -> ((FieldRefNode) n).getIdNode().getText().toLowerCase().endsWith("name")).toList();
+    assertEquals(nameRefs.size(), 5);
+    assertEquals(((FieldRefNode) nameRefs.get(0)).getQualifier(), ContextQualifier.SYMBOL);
+    assertEquals(((FieldRefNode) nameRefs.get(1)).getQualifier(), ContextQualifier.SCREEN_VALUE_WRITE);
+    assertEquals(((FieldRefNode) nameRefs.get(2)).getQualifier(), ContextQualifier.REF);
+    assertEquals(((FieldRefNode) nameRefs.get(3)).getQualifier(), ContextQualifier.SCREEN_VALUE_READ);
+    assertEquals(((FieldRefNode) nameRefs.get(4)).getQualifier(), ContextQualifier.SCREEN_VALUE_READ);
+    var fieldBuffer = (Symbol) nameRefs.get(1).getSymbol();
+    assertEquals(fieldBuffer.getNumReads(), 1);
+    assertEquals(fieldBuffer.getNumWrites(), 0);
+    assertEquals(fieldBuffer.getNumScreenValueReads(), 2);
+    assertEquals(fieldBuffer.getNumScreenValueWrites(), 1);
+  }
+
+  @Test
+  public void testScreenValue05() {
+    var code = """
+        define variable x1 as character no-undo.
+        define variable x2 as character no-undo.
+        define variable x3 as character no-undo.
+        define frame f5 x1 x2 x3 customer.name.
+        prompt-for x1 x2 x3 customer.name with frame f5.
+        assign x1 x2 when x1 > "" x3 = "abc" customer.name.
+        message x1 x2.
+        """;
+    ParseUnit unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var root = unit.getRootScope();
+    // ASSIGN x copies the screen value to the variable
+    var x1 = root.getVariable("x1");
+    assertReadWrite(x1, 2, 1, 1, 1);
+    var refs = x1.getReadWriteReferences();
+    assertEquals(refs.size(), 5);
+    assertEquals(refs.get(0).getType(), ReadWrite.SCREEN_VALUE_WRITE);
+    assertEquals(refs.get(0).getNode().getStatement().getNodeType(), ABLNodeType.PROMPTFOR);
+    assertEquals(refs.get(1).getType(), ReadWrite.SCREEN_VALUE_READ);
+    assertEquals(refs.get(1).getNode().getStatement().getNodeType(), ABLNodeType.ASSIGN);
+    assertEquals(refs.get(2).getType(), ReadWrite.WRITE);
+    assertEquals(refs.get(2).getNode().getStatement().getNodeType(), ABLNodeType.ASSIGN);
+    // WHEN expression
+    assertEquals(refs.get(3).getType(), ReadWrite.READ);
+    assertEquals(refs.get(3).getNode().getStatement().getNodeType(), ABLNodeType.ASSIGN);
+    assertEquals(refs.get(4).getType(), ReadWrite.READ);
+    assertEquals(refs.get(4).getNode().getStatement().getNodeType(), ABLNodeType.MESSAGE);
+    assertReadWrite(root.getVariable("x2"), 1, 1, 1, 1);
+    // 'x = expr' doesn't use the screen value
+    assertReadWrite(root.getVariable("x3"), 0, 1, 0, 1);
+
+    var nameRefs = unit.getTopNode().queryMainFile(ABLNodeType.FIELD_REF).stream().filter(
+        n -> ((FieldRefNode) n).getIdNode().getText().toLowerCase().endsWith("name")).toList();
+    assertEquals(nameRefs.size(), 3);
+    assertEquals(((FieldRefNode) nameRefs.get(2)).getQualifier(), ContextQualifier.UPDATING_SCREEN_VALUE_READ);
+    var fieldBuffer = (Symbol) nameRefs.get(2).getSymbol();
+    assertEquals(fieldBuffer.getNumReads(), 0);
+    assertEquals(fieldBuffer.getNumWrites(), 1);
+    assertEquals(fieldBuffer.getNumScreenValueReads(), 1);
+    assertEquals(fieldBuffer.getNumScreenValueWrites(), 1);
   }
 
   @Test

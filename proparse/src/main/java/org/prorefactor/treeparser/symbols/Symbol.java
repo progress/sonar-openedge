@@ -40,6 +40,8 @@ public abstract class Symbol implements ISymbol {
   private int numReads = 0;
   private int numWrites = 0;
   private int numRefd = 0;
+  private int numScreenValueReads = 0;
+  private int numScreenValueWrites = 0;
   private boolean outputPrm = false;
   private ISymbol like;
 
@@ -72,6 +74,16 @@ public abstract class Symbol implements ISymbol {
   @Override
   public int getNumReferenced() {
     return numRefd;
+  }
+
+  @Override
+  public int getNumScreenValueReads() {
+    return numScreenValueReads;
+  }
+
+  @Override
+  public int getNumScreenValueWrites() {
+    return numScreenValueWrites;
   }
 
   @Override
@@ -112,6 +124,10 @@ public abstract class Symbol implements ISymbol {
     }
     if (ContextQualifier.isReference(contextQualifier))
       numRefd++;
+    if (ContextQualifier.isScreenValueRead(contextQualifier))
+      numScreenValueReads++;
+    if (ContextQualifier.isScreenValueWrite(contextQualifier))
+      numScreenValueWrites++;
   }
 
   @Override
