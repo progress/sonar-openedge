@@ -605,6 +605,12 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
   }
 
   @Override
+  public void enterAssignField(AssignFieldContext ctx) {
+    // 'ASSIGN x' copies the screen value to the variable or field
+    setContextQualifier(ctx.fieldExpr(), ContextQualifier.UPDATING);
+  }
+
+  @Override
   public void enterAssignEqualLeft(AssignEqualLeftContext ctx) {
     ContextQualifier qual = contextQualifiers.removeFrom(ctx);
     if (ctx.pseudoFunction() != null)
@@ -1893,7 +1899,8 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
     formItem2 = true;
     frameInitializingStatement(ctx);
 
-    setContextQualifier(ctx.formItemsOrRecord(), ContextQualifier.REFUP);
+    // Contrary to UPDATE, SET doesn't display the value first
+    setContextQualifier(ctx.formItemsOrRecord(), ContextQualifier.UPDATING);
     if (ctx.exceptFields() != null) {
       for (FieldExprContext fld : ctx.exceptFields().fieldExpr()) {
         setContextQualifier(fld, ContextQualifier.SYMBOL);

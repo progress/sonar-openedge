@@ -2341,6 +2341,36 @@ public class TreeParser03Test extends AbstractProparseTest {
   }
 
   @Test
+  public void testAssignFromScreen() {
+    var code = """
+        define variable x1 as character no-undo.
+        define variable x2 as character no-undo.
+        define variable x3 as character no-undo.
+        define frame f1 x1 x2 x3.
+        prompt-for x1 x2 with frame f1.
+        assign x1 x2 when x1 > "".
+        set x3 with frame f1.
+        message x1 x2 x3.
+        """;
+    ParseUnit unit = getParseUnit(code, session);
+    unit.treeParser01();
+    assertFalse(unit.hasSyntaxError());
+
+    var root = unit.getRootScope();
+    // 'ASSIGN x' writes the variable, WHEN expression and MESSAGE read it
+    var x1 = root.getVariable("x1");
+    assertEquals(x1.getNumReads(), 2);
+    assertEquals(x1.getNumWrites(), 1);
+    var x2 = root.getVariable("x2");
+    assertEquals(x2.getNumReads(), 1);
+    assertEquals(x2.getNumWrites(), 1);
+    // SET doesn't read the value, only MESSAGE does
+    var x3 = root.getVariable("x3");
+    assertEquals(x3.getNumReads(), 1);
+    assertEquals(x3.getNumWrites(), 1);
+  }
+
+  @Test
   public void testGenerics01() {
     ParseUnit unit = getParseUnit("def var xx as Progress.Collections.IMap<Employee, Manager>.", session);
     unit.treeParser01();
