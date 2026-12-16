@@ -129,16 +129,13 @@ public enum ContextQualifier {
    */
   public ContextQualifier getValueQualifier() {
     switch (this) {
-      case SCREEN_VALUE_READ:
-      case SCREEN_VALUE_REFUP:
-      case REF_SCREEN_VALUE_WRITE:
+      case SCREEN_VALUE_READ, SCREEN_VALUE_REFUP, REF_SCREEN_VALUE_WRITE:
         return REF;
       case SCREEN_VALUE_WRITE:
         return SYMBOL;
       case REFUP_SCREEN_VALUE:
         return REFUP;
-      case UPDATING_SCREEN_VALUE:
-      case UPDATING_SCREEN_VALUE_READ:
+      case UPDATING_SCREEN_VALUE, UPDATING_SCREEN_VALUE_READ:
         return UPDATING;
       default:
         return this;

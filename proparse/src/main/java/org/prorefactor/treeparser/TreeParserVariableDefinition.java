@@ -554,16 +554,7 @@ public class TreeParserVariableDefinition extends AbstractBlockProparseListener 
     if ((dataType == null) || (dataType.getClassName() != null) || (dataType.getPrimitive() == null))
       return false;
     switch (dataType.getPrimitive()) {
-      case CHARACTER:
-      case LONGCHAR:
-      case DATE:
-      case DATETIME:
-      case DATETIME_TZ:
-      case DECIMAL:
-      case INTEGER:
-      case INT64:
-      case LOGICAL:
-      case RECID:
+      case CHARACTER, LONGCHAR, DATE, DATETIME, DATETIME_TZ, DECIMAL, INTEGER, INT64, LOGICAL, RECID:
         return true;
       default:
         return false;
