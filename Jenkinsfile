@@ -25,12 +25,12 @@ pipeline {
             if ("main" == env.BRANCH_NAME) {
               withSecrets() {
                 configFileProvider([configFile(fileId: 'MvnSettingsRSSW', variable: 'MAVEN_SETTINGS')]) {
-                  sh 'mvn -s ${MAVEN_SETTINGS} -Daether.syncContext.named.factory=rwlock-local -P release clean deploy -Dgit.commit=\$(git rev-parse --short HEAD)'
+                  sh 'mvn -s ${MAVEN_SETTINGS} -Daether.syncContext.named.factory=rwlock-local -P release clean deploy -Dgit.commit=\$(git rev-parse --short HEAD) -DdeployAtEnd=true'
                 }
               }
               mail body: "https://central.sonatype.com/publishing/deployments", to: "jenkins-reports@riverside-software.fr", subject: "sonar-openedge - Publish artifact on Central"
             } else if ("develop" == env.BRANCH_NAME) {
-              sh "mvn clean javadoc:javadoc deploy -Dmaven.test.failure.ignore=true -Dgit.commit=\$(git rev-parse --short HEAD)"
+              sh "mvn clean javadoc:javadoc deploy -Dmaven.test.failure.ignore=true -Dgit.commit=\$(git rev-parse --short HEAD) -DdeployAtEnd=true"
             } else if (env.BRANCH_NAME.startsWith("release") || env.BRANCH_NAME.startsWith("hotfix")) {
               sh "mvn clean javadoc:javadoc install -Dmaven.test.failure.ignore=true -Dgit.commit=\$(git rev-parse --short HEAD)"
             } else {
