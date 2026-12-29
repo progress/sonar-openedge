@@ -121,8 +121,8 @@
 
   <distributionManagement>
     <snapshotRepository>
-      <id>rssw</id>
-      <url>https://nexus.rssw.eu/repository/maven-snapshots/</url>
+      <id>bedford-jfrog</id>
+      <url>https://bed-artifactory.bedford.progress.com/artifactory/oe-maven-riverside-snapshots/</url>
     </snapshotRepository>
     <repository>
       <id>ossrh</id>
