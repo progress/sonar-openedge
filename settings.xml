@@ -1,0 +1,16 @@
+<settings>
+  <mirrors>
+    <mirror>
+      <id>bedford-jfrog</id>
+      <mirrorOf>*</mirrorOf>
+      <url>https://bed-artifactory.bedford.progress.com/artifactory/oe-maven-riverside</url>
+    </mirror>
+  </mirrors>
+  <servers>
+    <server>
+      <id>bedford-jfrog</id>
+      <username>${env.artifactory_user}</username>
+      <password>${env.artifactory_password}</password>
+    </server>
+  </servers>
+</settings>
